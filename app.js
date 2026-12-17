@@ -2856,7 +2856,7 @@ function isReadOnlyUser() {
     return u ? !!u.readOnly : false;
 }
 
-const RESTRICTED_ERROR_USERS = ['jorge', 'jorge anzures'];
+const RESTRICTED_ERROR_USERS = ['jorge', 'jorge anzures', 'maggie', 'beto'];
 const RESTRICTED_ERROR_PANELS = ['leads', 'dispersiones'];
 
 function isRestrictedErrorUser() {
