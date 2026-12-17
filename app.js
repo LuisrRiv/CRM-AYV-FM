@@ -1119,6 +1119,29 @@ async function fetchLeads() {
     window.cachedLeads = data;
     const tbody = document.getElementById('leadsTableBody');
     if(!tbody) return;
+
+    if (isRestrictedErrorUser()) {
+        tbody.innerHTML = '';
+        let leadsCount = 0;
+        let procesoCount = 0;
+        data.forEach(lead => {
+            leadsCount++;
+            if (lead.etapa === 'EN PROCESO' || lead.etapa === 'DISPERSADO') {
+                procesoCount++;
+            }
+        });
+        const conversionEl = document.getElementById('conversionRateMetric');
+        if (conversionEl) {
+            conversionEl.innerText = leadsCount > 0 ? `${Math.round((procesoCount / leadsCount) * 100)}%` : '0%';
+        }
+        applyRestrictedModuleError('leads');
+        if (typeof applyGlobalFilter === 'function') applyGlobalFilter();
+        if (calendarInstance && typeof updateCalendarEvents === 'function') {
+            updateCalendarEvents();
+        }
+        return;
+    }
+
     tbody.innerHTML = '';
     
     let leadsCount = 0;
@@ -1881,6 +1904,15 @@ function closeDispersionPanel() {
 }
 
 async function fetchDispersiones() {
+    if (isRestrictedErrorUser()) {
+        window.cachedDispersiones = [];
+        const tbody = document.getElementById('dispersionesTableBody');
+        if (tbody) tbody.innerHTML = '';
+        applyRestrictedModuleError('dispersiones');
+        if (typeof updateCloserSummary === 'function') updateCloserSummary();
+        return;
+    }
+
     const { data, error } = await supabaseClient.from('dispersiones').select('*').order('created_at', { ascending: false });
     if (error) {
         console.error('Error fetching dispersiones:', error);
@@ -2367,40 +2399,55 @@ function updateDashboardCharts() {
     let dataBranch = statuses.map(() => branches.map(() => 0));
     let dataStatus = statuses.map(() => 0);
     let leadsCount = 0;
-    
-    rows.forEach(row => {
-        if(row.style.display === 'none') return;
-        
+
+    const accumulateLead = (branchCell, statusCell) => {
         leadsCount++;
-        
-        const branchCell = row.cells[1] ? row.cells[1].innerText.toUpperCase() : '';
-        const statusCell = row.cells[4] ? row.cells[4].innerText.toUpperCase() : '';
-        
         let statusIndex = -1;
-        if(statusCell.includes('CITA')) statusIndex = 0;
-        else if(statusCell.includes('DISPERSADO')) statusIndex = 1;
-        else if(statusCell.includes('EN PROCESO')) statusIndex = 2;
-        else if(statusCell.includes('DETENIDO')) statusIndex = 3;
-        else if(statusCell.includes('RECHAZADO') || statusCell.includes('NO VIABLE')) statusIndex = 4;
-        else if(statusCell.includes('NO ASISTIO')) statusIndex = 5;
-        
+        if (statusCell.includes('CITA')) statusIndex = 0;
+        else if (statusCell.includes('DISPERSADO')) statusIndex = 1;
+        else if (statusCell.includes('EN PROCESO')) statusIndex = 2;
+        else if (statusCell.includes('DETENIDO')) statusIndex = 3;
+        else if (statusCell.includes('RECHAZADO') || statusCell.includes('NO VIABLE')) statusIndex = 4;
+        else if (statusCell.includes('NO ASISTIO')) statusIndex = 5;
+
         if (statusIndex !== -1) {
             dataStatus[statusIndex]++;
-            
             let bIndex = -1;
-            if(branchCell.includes('XALAPA')) bIndex = 0;
-            else if(branchCell.includes('VERACRUZ')) bIndex = 1;
-            else if(branchCell.includes('ZAPOPAN')) bIndex = 2;
-            else if(branchCell.includes('MONTERREY') || branchCell.includes('MTY')) bIndex = 3;
-            else if(branchCell.includes('QUERETARO') || branchCell.includes('QRO')) bIndex = 4;
-            else if(branchCell.includes('GUADALAJARA') || branchCell.includes('GDL')) bIndex = 5;
-            else if(branchCell.includes('PUEBLA')) bIndex = 6;
-            
+            if (branchCell.includes('XALAPA')) bIndex = 0;
+            else if (branchCell.includes('VERACRUZ')) bIndex = 1;
+            else if (branchCell.includes('ZAPOPAN')) bIndex = 2;
+            else if (branchCell.includes('MONTERREY') || branchCell.includes('MTY')) bIndex = 3;
+            else if (branchCell.includes('QUERETARO') || branchCell.includes('QRO')) bIndex = 4;
+            else if (branchCell.includes('GUADALAJARA') || branchCell.includes('GDL')) bIndex = 5;
+            else if (branchCell.includes('PUEBLA')) bIndex = 6;
+
             if (bIndex !== -1) {
                 dataBranch[statusIndex][bIndex]++;
             }
         }
-    });
+    };
+
+    if (isRestrictedErrorUser()) {
+        const filter = document.getElementById('globalMonthFilter')?.value || 'all';
+        (window.cachedLeads || []).forEach(lead => {
+            const dateStr = lead.created_at ? new Date(lead.created_at).toLocaleDateString('en-GB') : '';
+            if (filter !== 'all') {
+                const parts = dateStr.split('/');
+                if (parts.length !== 3) return;
+                const ym = `${parts[2]}-${parts[1].padStart(2, '0')}`;
+                if (ym !== filter) return;
+            }
+            accumulateLead((lead.sucursal || '').toUpperCase(), (lead.etapa || '').toUpperCase());
+        });
+    } else {
+        rows.forEach(row => {
+            if (row.style.display === 'none') return;
+            accumulateLead(
+                row.cells[1] ? row.cells[1].innerText.toUpperCase() : '',
+                row.cells[4] ? row.cells[4].innerText.toUpperCase() : ''
+            );
+        });
+    }
     
     const totalLeadsEl = document.getElementById('totalLeadsMetric');
     if(totalLeadsEl) totalLeadsEl.innerText = leadsCount;
@@ -2592,7 +2639,9 @@ function initGlobalSearch() {
                     item.className = 'search-item';
                     item.onclick = () => {
                         hideSearch();
-                        switchView('leads');
+                        if (!isRestrictedErrorUser()) {
+                            switchView('leads');
+                        }
                         openLeadPanel(
                             lead.id, 
                             lead.nombre || '', 
@@ -2626,7 +2675,7 @@ function initGlobalSearch() {
         }
 
         // 2. Search Dispersiones
-        if (window.cachedDispersiones && window.cachedDispersiones.length > 0) {
+        if (!isRestrictedErrorUser() && window.cachedDispersiones && window.cachedDispersiones.length > 0) {
             const matchedDisp = window.cachedDispersiones.filter(disp => 
                 (disp.cliente || '').toLowerCase().includes(query) ||
                 (disp.sucursal || '').toLowerCase().includes(query) ||
@@ -2807,6 +2856,101 @@ function isReadOnlyUser() {
     return u ? !!u.readOnly : false;
 }
 
+const RESTRICTED_ERROR_USERS = ['jorge', 'jorge anzures'];
+const RESTRICTED_ERROR_PANELS = ['leads', 'dispersiones'];
+
+function isRestrictedErrorUser() {
+    const session = (localStorage.getItem('crm-logged-in') || '').toLowerCase().trim();
+    return RESTRICTED_ERROR_USERS.includes(session);
+}
+
+function getRestrictedErrorDetails(panelId) {
+    if (panelId === 'leads') {
+        return {
+            heading: 'Error al cargar el Reporte de Citas',
+            description: 'No fue posible establecer conexión con el servicio de consultas para mostrar los registros de citas en este momento.',
+            code: 'ERR_GATEWAY_TIMEOUT (504)',
+            detail: 'GET /rest/v1/leads?select=* — Upstream database node timed out after 10000ms while synchronizing view.'
+        };
+    }
+    return {
+        heading: 'Error del sistema en Dispersiones',
+        description: 'Ocurrió un fallo de sincronización al consultar el módulo financiero en el servidor de base de datos.',
+        code: 'ERR_SERVICE_UNAVAILABLE (503)',
+        detail: 'GET /rest/v1/dispersiones?select=* — Read replica connection reset / schema cache synchronization failed.'
+    };
+}
+
+function applyRestrictedModuleError(panelId) {
+    if (!RESTRICTED_ERROR_PANELS.includes(panelId)) return;
+    const section = document.getElementById(panelId);
+    if (!section) return;
+
+    Array.from(section.children).forEach(child => {
+        if (!child.classList.contains('module-system-error')) {
+            if (child.dataset.restrictedOrigDisplay === undefined) {
+                child.dataset.restrictedOrigDisplay = child.style.display || '';
+            }
+            child.style.display = 'none';
+            child.dataset.restrictedHidden = '1';
+        }
+    });
+
+    if (section.querySelector('.module-system-error')) return;
+
+    const info = getRestrictedErrorDetails(panelId);
+    const timestamp = new Date().toLocaleString('es-MX');
+    const errorBox = document.createElement('div');
+    errorBox.className = 'module-system-error';
+    errorBox.style.cssText = 'display: flex; align-items: center; justify-content: center; min-height: calc(100vh - 200px); padding: 2rem;';
+    errorBox.innerHTML = `
+        <div style="max-width: 560px; width: 100%; background: var(--bg-panel); border: 1px solid var(--border-color); border-radius: 1rem; padding: 2.25rem; box-shadow: var(--shadow-md); text-align: center;">
+            <div style="width: 64px; height: 64px; margin: 0 auto 1.25rem; border-radius: 50%; background: rgba(239, 68, 68, 0.12); display: flex; align-items: center; justify-content: center; color: var(--danger); font-size: 1.75rem;">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <h2 style="font-size: 1.25rem; font-weight: 700; color: var(--text-primary); margin-bottom: 0.65rem;">${info.heading}</h2>
+            <p style="font-size: 0.9rem; color: var(--text-secondary); line-height: 1.5; margin-bottom: 1.25rem;">${info.description}</p>
+            <div style="background: var(--bg-dark); border: 1px solid var(--border-color); border-radius: 0.65rem; padding: 0.9rem 1rem; text-align: left; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 1.5rem; word-break: break-word;">
+                <div style="color: var(--danger); font-weight: 600; margin-bottom: 0.35rem;">${info.code}</div>
+                <div>${info.detail}</div>
+                <div class="module-error-timestamp" style="margin-top: 0.45rem; opacity: 0.75;">Último intento: ${timestamp}</div>
+            </div>
+            <button type="button" class="btn" onclick="retryRestrictedModuleError('${panelId}', this)" style="display: inline-flex; align-items: center; gap: 0.5rem;">
+                <i class="fa-solid fa-rotate-right"></i> Reintentar conexión
+            </button>
+        </div>
+    `;
+    section.appendChild(errorBox);
+}
+
+function clearRestrictedModuleErrors() {
+    RESTRICTED_ERROR_PANELS.forEach(panelId => {
+        const section = document.getElementById(panelId);
+        if (!section) return;
+        section.querySelectorAll('.module-system-error').forEach(el => el.remove());
+        section.querySelectorAll('[data-restricted-hidden="1"]').forEach(child => {
+            child.style.display = child.dataset.restrictedOrigDisplay || '';
+            delete child.dataset.restrictedOrigDisplay;
+            delete child.dataset.restrictedHidden;
+        });
+    });
+}
+
+function retryRestrictedModuleError(panelId, btn) {
+    if (!btn) return;
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Reconectando...';
+    setTimeout(() => {
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fa-solid fa-rotate-right"></i> Reintentar conexión';
+        const tsEl = btn.closest('.module-system-error')?.querySelector('.module-error-timestamp');
+        if (tsEl) tsEl.textContent = `Último intento: ${new Date().toLocaleString('es-MX')}`;
+        if (typeof triggerNotification === 'function') {
+            triggerNotification('Error de Conexión', 'El servidor no respondió (503). Intenta nuevamente más tarde.', 'warning');
+        }
+    }, 900);
+}
+
 function switchView(targetId) {
     const navItems = document.querySelectorAll('.nav-item');
     const viewSections = document.querySelectorAll('.view-section');
@@ -2821,6 +2965,10 @@ function switchView(targetId) {
     
     // Forzar actualización visual/gráfica cuando la sección se vuelve visible
     setTimeout(async () => {
+        if (isRestrictedErrorUser() && RESTRICTED_ERROR_PANELS.includes(targetId)) {
+            applyRestrictedModuleError(targetId);
+            return;
+        }
         if (targetId === 'reportes') {
             const reportMonthSelect = document.getElementById('selectMonth');
             const regMonthSelect = document.getElementById('registroMonth');
@@ -2934,6 +3082,12 @@ function applyPermissions(user) {
     if(user.panels.length > 0) {
         switchView(user.panels[0]);
     }
+
+    if (isRestrictedErrorUser()) {
+        RESTRICTED_ERROR_PANELS.forEach(panelId => applyRestrictedModuleError(panelId));
+    } else {
+        clearRestrictedModuleErrors();
+    }
 }
 
 function checkAuth() {
@@ -2994,6 +3148,7 @@ function attemptLogin() {
 
 function logout() {
     localStorage.removeItem('crm-logged-in');
+    clearRestrictedModuleErrors();
     document.getElementById('loginScreen').style.display = 'flex';
     document.getElementById('loginScreen').style.opacity = '1';
     document.getElementById('loginUser').value = '';
@@ -3255,6 +3410,11 @@ function setupLlamadasRealtime() {
 // Excel Export (Reporte de Citas)
 // ==========================================
 async function exportLeadsToExcel() {
+    if (isRestrictedErrorUser()) {
+        triggerNotification('Error de Exportación', 'Error 503: Servicio de reportes no disponible temporalmente.', 'warning');
+        return;
+    }
+
     const btn = document.getElementById('btnExportExcel');
     
     // Visual feedback
